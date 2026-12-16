@@ -452,7 +452,7 @@ class RealtimeSession:
         tool_items: dict[str, tuple[dict, int, str | None]] = {}  # call_id -> (item, index, previous)
 
         async def speak(sentence: str) -> None:
-            nonlocal transcript, audio_ms
+            nonlocal transcript
             delta = sentence if not transcript else f" {sentence}"
             timeline.append((audio_ms, delta))
             transcript += delta
