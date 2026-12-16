@@ -1,4 +1,5 @@
-"""Agent tools: web search (DuckDuckGo) and page fetching.
+"""Agent tools: web search (DuckDuckGo), page fetching, and reading the
+document the user attached (``make_read_document``).
 
 ``fetch_page`` only reaches public internet addresses. Pages can carry prompt
 injections, and this compute exposes credential endpoints on loopback and
@@ -17,9 +18,10 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
-from langchain_core.tools import tool
+from langchain_core.tools import BaseTool, tool
 
 from app import config
+from app.documents import Document, excerpt
 
 MAX_REDIRECTS = 3
 MAX_DOWNLOAD_BYTES = 2_000_000
@@ -61,6 +63,22 @@ async def fetch_page(url: str) -> str:
     except Exception as exc:  # never raise into the agent run
         return f"Could not fetch {url}: {type(exc).__name__}"
     return f"Content of {url} (fetched {date.today().isoformat()}):\n{text}"
+
+
+def make_read_document(document: Document) -> BaseTool:
+    """The read_document tool, bound to one attached document."""
+
+    @tool
+    def read_document(query: str = "") -> str:
+        """Read the document the user attached (a PDF or Word file, as text). Pass
+        the topic or question you need, e.g. "refund policy" or "main conclusions";
+        an empty query returns the beginning. Returns the matching passages."""
+        try:
+            return excerpt(document, query)
+        except Exception as exc:  # never raise into the agent run
+            return f"Could not read the document ({type(exc).__name__})."
+
+    return read_document
 
 
 class PageFetchError(Exception):

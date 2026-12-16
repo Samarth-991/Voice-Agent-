@@ -10,3 +10,5 @@ langchain-openai>=1.0
 azure-identity>=1.19
 ddgs>=9
 trafilatura>=2
+# Attached documents: PDF / DOCX -> Markdown for the read_document tool
+markitdown[pdf,docx]>=0.1

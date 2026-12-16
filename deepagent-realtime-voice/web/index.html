@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=deepagent-documents-20261216" />
   </head>
   <!--
     `booting` disables transitions/animations until the first paint commits.
@@ -118,9 +118,17 @@
             </span>
           </button>
 
-          <button id="stop-btn" class="side-btn" type="button" aria-label="End" title="End" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-          </button>
+          <div class="side-stack">
+            <button id="stop-btn" class="side-btn" type="button" aria-label="End" title="End" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+            <!-- Attach a PDF/DOCX: the agent reads it with its read_document tool. -->
+            <button id="attach-btn" class="side-btn" type="button" aria-label="Attach a PDF or DOCX document" title="Attach a PDF or DOCX document" aria-hidden="true">
+              <svg class="attach-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span class="attach-spinner" aria-hidden="true"></span>
+            </button>
+          </div>
+          <input id="attach-input" type="file" hidden />
         </div>
 
         <p id="circle-caption" class="circle-caption" role="status">Tap to start</p>
@@ -430,6 +438,6 @@
     </dialog>
 
     <script src="vendor/openai-realtime-agents.umd.js"></script>
-    <script type="module" src="main.js?v=deepagent-memory-20261019"></script>
+    <script type="module" src="main.js?v=deepagent-documents-20261216"></script>
   </body>
 </html>

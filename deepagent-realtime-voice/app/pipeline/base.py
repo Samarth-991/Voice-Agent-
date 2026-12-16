@@ -9,6 +9,8 @@ inference, network calls) belongs in a thread (``asyncio.to_thread``).
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable, Literal, Protocol
 
+from app.documents import Document
+
 # Wire format on both directions of the realtime socket: PCM16 LE mono 24 kHz.
 SAMPLE_RATE = 24_000
 
@@ -22,6 +24,8 @@ class TurnContext:
     language: str
     # Conversation history as OpenAI Realtime GA item dicts, oldest first.
     items: list[dict] = field(default_factory=list)
+    # The document the user attached, if any (read with the read_document tool).
+    document: Document | None = None
 
 
 @dataclass(frozen=True)

@@ -19,8 +19,15 @@
 
 import { S2sRealtimeClient, normalizePlaybackBufferMs } from "./s2s-realtime-client.js?v=deepagent-tools-20261019";
 import { $, truncateError, DEBUG } from "./ui/dom.js";
-import { ChatView } from "./ui/chat.js";
+import { ChatView } from "./ui/chat.js?v=deepagent-documents-20261216";
 import { Account } from "./ui/account.js";
+import {
+  DEFAULT_DOCUMENT_MAX_MB,
+  DOCUMENT_ACCEPT,
+  fetchAttachedDocument,
+  uploadDocument,
+  validateDocumentFile,
+} from "./ui/attachment.js?v=deepagent-documents-20261216";
 
 const DEFAULT_VOICE = "Aiden";
 const DEFAULT_INSTRUCTIONS = "You are a friendly voice assistant.";
@@ -217,6 +224,11 @@ const orbWrap = $(".orb-wrap");
 const micBtn = $("#mic-btn");
 /** @type {HTMLButtonElement} */
 const stopBtn = $("#stop-btn");
+/** @type {HTMLButtonElement} */
+const attachBtn = $("#attach-btn");
+/** @type {HTMLInputElement} */
+const attachInput = $("#attach-input");
+attachInput.accept = DOCUMENT_ACCEPT;
 /** @type {HTMLElement} */
 const queueActions = $("#queue-actions");
 /** @type {HTMLButtonElement} */
@@ -426,10 +438,10 @@ function setState(next) {
 
   const live = LIVE_STATES.has(next);
   orbWrap.classList.toggle("live", live);
-  micBtn.setAttribute("aria-hidden", live ? "false" : "true");
-  stopBtn.setAttribute("aria-hidden", live ? "false" : "true");
-  micBtn.tabIndex = live ? 0 : -1;
-  stopBtn.tabIndex = live ? 0 : -1;
+  for (const btn of [micBtn, stopBtn, attachBtn]) {
+    btn.setAttribute("aria-hidden", live ? "false" : "true");
+    btn.tabIndex = live ? 0 : -1;
+  }
 
   // Queue affordances: "Leave queue" whenever we're in line; "Join now" only once
   // it's our turn (a slot is held for us). Both live under #queue-actions.
@@ -932,6 +944,8 @@ async function fetchConfig() {
       loginRequired = !!json.requireLogin;
       // The conversation-time limiter rides on the LB being present.
       limiterOn = lbMode;
+      documentMaxMb = Number(json.documentMaxMb) || DEFAULT_DOCUMENT_MAX_MB;
+      syncAttachUi();
     }
     // Non-OK response: leave the fail-open default (allowDirect = true).
   } catch {
@@ -1154,8 +1168,12 @@ forgetBtn.addEventListener("click", async () => {
   try {
     const res = await fetch("api/memory", { method: "DELETE" });
     forgetHint.textContent = res.ok
-      ? "Forgotten. The assistant no longer remembers our earlier conversation."
+      ? "Forgotten. The assistant no longer remembers our earlier conversation or attached document."
       : `Couldn't forget the conversation (${res.status}).`;
+    if (res.ok) {
+      attachedDocument = null;
+      syncAttachUi();
+    }
   } catch {
     forgetHint.textContent = "Couldn't reach the server.";
   } finally {
@@ -1251,6 +1269,70 @@ micBtn.addEventListener("click", () => {
 
 stopBtn.addEventListener("click", async () => {
   await teardown();
+});
+
+// ── Document attachment ─────────────────────────────────────────────────────
+// One PDF/DOCX per browser. The server converts it to Markdown for the agent's
+// read_document tool and the assistant says when it is ready; the conversation
+// itself stays open to any topic.
+let documentMaxMb = DEFAULT_DOCUMENT_MAX_MB;
+/** @type {import("./ui/attachment.js").AttachedDocument | null} */
+let attachedDocument = null;
+let attachUploading = false;
+
+function syncAttachUi() {
+  attachBtn.classList.toggle("uploading", attachUploading);
+  attachBtn.classList.toggle("attached", !!attachedDocument && !attachUploading);
+  attachBtn.setAttribute("aria-busy", String(attachUploading));
+  const limit = `PDF or DOCX, up to ${documentMaxMb} MB`;
+  const label = attachUploading
+    ? "Reading the document…"
+    : attachedDocument
+      ? `${attachedDocument.name} is attached. Attach another document (${limit}) to replace it`
+      : `Attach a document (${limit})`;
+  attachBtn.title = label;
+  attachBtn.setAttribute("aria-label", label);
+}
+
+/** Reflect a document attached earlier (it survives reconnects). */
+async function refreshAttachedDocument() {
+  try {
+    attachedDocument = await fetchAttachedDocument();
+  } catch {
+    attachedDocument = null;
+  }
+  syncAttachUi();
+}
+
+attachBtn.addEventListener("click", () => {
+  if (attachUploading || !client) return;
+  attachInput.value = ""; // picking the same file again still fires "change"
+  attachInput.click();
+});
+
+attachInput.addEventListener("change", async () => {
+  const file = attachInput.files?.[0];
+  if (!file) return;
+  const problem = validateDocumentFile(file, documentMaxMb);
+  if (problem) {
+    chat.onNotice(problem, { error: true });
+    return;
+  }
+  attachUploading = true;
+  syncAttachUi();
+  const notice = chat.onNotice(`Reading ${file.name}…`, { sticky: true });
+  try {
+    const doc = await uploadDocument(file);
+    attachedDocument = doc;
+    // A live conversation speaks the "ready" line itself.
+    if (!doc.announced) chat.onNotice(`${doc.name} is ready. Ask anything about it.`);
+  } catch (err) {
+    chat.onNotice(err instanceof Error ? err.message : String(err), { error: true });
+  } finally {
+    chat.dismissNotice(notice);
+    attachUploading = false;
+    syncAttachUi();
+  }
 });
 
 // "Leave queue": tear down the pending connect (aborts the poll wait) and drop
@@ -1686,6 +1768,7 @@ function onClientStatus(status) {
       break;
     case "connected":
       setState("listening");
+      void refreshAttachedDocument();
       break;
     case "user-speaking":
       setState("user-speaking");

@@ -59,6 +59,7 @@ another interpreter.
 | `FETCH_TIMEOUT_S` / `FETCH_MAX_CHARS` | `8` / `6000` | `fetch_page` tool |
 | `FETCH_USE_ENV_PROXY` | `0` | Route `fetch_page` through `http(s)_proxy` (the compute's proxy refuses general sites) |
 | `AGENT_RECURSION_LIMIT` | `25` | Max agent graph steps per reply |
+| `DOCUMENT_MAX_MB` / `DOCUMENT_EXCERPT_CHARS` | `3` / `6000` | Attached PDF/DOCX size limit; most document text one `read_document` call returns |
 | `MEMORY` | `persistent` | `persistent` (per browser, survives reconnects) or `connection` |
 | `MEMORY_DB` / `MEMORY_TTL_H` / `MEMORY_MAX_ITEMS` | `~/.local/share/deepagent-rtv/conversations.sqlite3` / `24` / `60` | Memory store |
 | `TTS` | `kokoro` | Speech engine (`kokoro` = Kokoro-82M on the GPU, or `mock` = soft tones per word) |
@@ -72,8 +73,8 @@ Speaking over the assistant cancels its reply (barge-in).
 
 ## The agent
 
-`app/agent/responder.py` builds a LangChain **Deep Agent** on the Azure OpenAI
-model from `llm_service.py`:
+`app/agent/responder.py` builds a LangChain **Deep Agent** on the model from
+`app/agent/llm.py` (Ollama or Azure OpenAI):
 
 - **Tools:** `web_search` (DuckDuckGo) and `fetch_page` (reads a page's main
   text with trafilatura). `fetch_page` only reaches public internet addresses —
@@ -81,6 +82,8 @@ model from `llm_service.py`:
   carry prompt injections and this compute exposes credential endpoints on
   loopback/link-local addresses. Tools never raise: failures come back to the
   model as text.
+- **Documents:** `read_document`, added only while a document is attached (see
+  [Attached documents](#attached-documents)).
 - **Planning:** `write_todos` (LangChain `TodoListMiddleware`; deepagents 0.7
   no longer adds it by default), prompted for genuinely multi-step requests only.
 - **Research subagent:** `researcher` (via the `task` tool) with the two web
@@ -96,10 +99,21 @@ model from `llm_service.py`:
   fails, "Sorry, I ran into a problem answering that." is spoken.
 - **Tool activity** is sent as `mcp_call` items (server-executed tools in the
   Realtime protocol) and shown as tool rows in the chat history.
+- **Direct answers first** (`AGENT_MODE=lite`, the Ollama default): small
+  models like llama3.1:8b call a tool on almost every turn once tools are
+  bound, so each turn first asks the model *without* tools. It answers from
+  its own knowledge (greetings, small talk, well-known facts), or replies
+  `LOOKUP` when it needs live information, a fact it doesn't know, or the
+  attached document; only then does the tool-calling agent run.
+- **Opening greeting:** answered without tools, and the hidden
+  `STARTUP_GREETING` prompt is left out of later turns' history (otherwise
+  the model treats it as a request and searches for "brief spontaneous
+  greeting").
 
 The system prompt asks for short, plain spoken sentences; the UI's
-Instructions setting is appended. Typical timings: small talk ~1.2 s; first
-words of a search answer ~1 s, full answer ~3–4 s; researched answers ~15–20 s.
+Instructions setting is appended. Typical timings with llama3.1:8b: small
+talk and general knowledge ~0.3–1 s; first words of a search answer ~1 s,
+full answer ~4–6 s; researched answers ~15–20 s.
 
 ## Memory
 
@@ -110,7 +124,26 @@ cookie, sent with the WebSocket handshake) for `MEMORY_TTL_H` hours, so the
 assistant remembers you across reconnects and Restart. Only transcripts and
 tool results are stored (never audio); the hidden startup-greeting prompt is
 skipped. **Settings → Forget our conversation** (`DELETE /api/memory`) clears
-both the stored memory and the live session's history.
+both the stored memory and the live session's history, and drops the attached
+document.
+
+## Attached documents
+
+The paperclip button under End (shown during a call) attaches one PDF or DOCX
+of up to `DOCUMENT_MAX_MB` (3 MB). The browser checks the type and size, then
+posts the raw file to `POST /api/document?name=<file>`; the server checks again
+(extension, content signature, size, DOCX zip size), converts it to Markdown
+with [MarkItDown](https://github.com/microsoft/markitdown) (`app/documents.py`),
+and keeps it in memory for that browser, also across reconnects. A new
+document replaces the previous one.
+
+Once the conversation is quiet (no reply playing, nobody speaking), the
+assistant says "Your PDF document, …, is ready. You can ask me anything about
+it." From then on the agent has a `read_document(query)` tool and one extra
+prompt line naming the document. The tool returns the whole text if it fits in
+`DOCUMENT_EXCERPT_CHARS`, otherwise the passages that best match the query.
+Nothing else changes: web search and general questions work as before, in the
+same conversation. Scanned (image-only) PDFs have no text and are rejected.
 
 ## Voices
 
@@ -133,11 +166,12 @@ driver (CUDA 12.2) runs the cu121 torch 2.5.1 build.
 
 | Path | Role |
 |------|------|
-| `app/server.py` | FastAPI app: `/v1/realtime` WebSocket, `/api/config`, `/api/memory`, client cookie, static `web/` |
+| `app/server.py` | FastAPI app: `/v1/realtime` WebSocket, `/api/config`, `/api/memory`, `/api/document`, client cookie, static `web/` |
+| `app/documents.py` | Attached PDF/DOCX: upload checks, MarkItDown conversion, passage search for `read_document` |
 | `app/realtime/session.py` | One conversation: protocol state machine, response lifecycle, cancel/truncate |
 | `app/realtime/events.py` | Server event builders (shapes match `openai` types **and** the SDK's zod schemas) |
 | `app/realtime/memory.py` | `ConversationStore`: per-browser SQLite memory with TTL |
-| `app/agent/` | `responder.py` (Deep Agent, planning, researcher), `tools.py` (`web_search`, `fetch_page`), `llm.py` (loads `llm_service.py`) |
+| `app/agent/` | `responder.py` (Deep Agent, planning, researcher), `tools.py` (`web_search`, `fetch_page`, `read_document`), `llm.py` (loads `llm_service.py`) |
 | `app/pipeline/base.py` | Pluggable engine interfaces (`VADStream`, `STT`, `Responder`, `TTS`) + `TurnContext` |
 | `app/pipeline/vad.py` | Hysteresis turn detector; `SileroVAD` (ONNX, CPU) and `EnergyVAD` |
 | `app/pipeline/stt.py` | `FasterWhisperSTT` (GPU fp16, hallucination filter) |
@@ -175,4 +209,5 @@ emitted event against those schemas, not just the `openai` Python types.
 - [x] DeepAgent (Azure OpenAI + DuckDuckGo), tool rows in chat
 - [x] `fetch_page` tool, token streaming, planning + research subagent
 - [x] Persistent memory across reconnects, UI rebrand
+- [x] Attached PDF/DOCX documents (`read_document` tool)
 - [ ] Camera tool (agent asks the browser for a webcam frame)

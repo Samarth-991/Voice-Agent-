@@ -1109,6 +1109,38 @@ body.rtc-live .mic-gate-arc { display: none; }
   pointer-events: auto;
 }
 
+/* End + attach share the orb's right side, stacked. */
+.side-stack {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Attach: cyan once a document is attached, a spinner while it is read. */
+.side-btn.attached {
+  color: var(--accent-2);
+  border-color: color-mix(in srgb, var(--accent-2) 55%, var(--border-strong));
+}
+.side-btn .attach-spinner {
+  display: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: attach-spin 0.8s linear infinite;
+}
+.side-btn.uploading { cursor: progress; }
+.side-btn.uploading .attach-icon { display: none; }
+.side-btn.uploading .attach-spinner { display: block; }
+@keyframes attach-spin { to { transform: rotate(360deg); } }
+
+.bubble.tool.notice .bubble-tool-icon { color: var(--accent-2); }
+.bubble.tool.notice.error { color: var(--error); }
+.bubble.tool.notice.error .bubble-tool-icon { color: var(--error); }
+
 /* Disable every transition / animation during the first paint so the
  * orb doesn't fade-and-scale in when the page loads. `main.ts` removes
  * the class after one animation frame. */
@@ -2062,6 +2094,7 @@ body.cam-on .footer {
     flex-direction: column;
     gap: 14px;
   }
+  .side-stack { flex-direction: row; }
 
   .circle {
     /* Height-capped like the base rule so a narrow AND short box still fits. */

@@ -9,20 +9,23 @@ Endpoints:
   WS     /v1/realtime                          -> realtime conversation (one at a time)
   GET    /api/config                           -> client bootstrap (direct mode, pinned URL)
   DELETE /api/memory                           -> forget this browser's remembered conversation
+  POST   /api/document?name=<file>             -> attach a PDF/DOCX (raw body) for read_document
+  GET    /api/document                         -> this browser's attached document, if any
   GET    /vendor/openai-realtime-agents.umd.js -> pinned Agents SDK browser bundle
   /*                                           -> static files from web/
 """
 
+import asyncio
 import logging
 import re
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import config
+from app import config, documents
 from app.pipeline import build_pipeline
 from app.realtime.memory import CLIENT_COOKIE, ConversationStore
 from app.realtime.session import RealtimeSession
@@ -52,6 +55,8 @@ async def lifespan(app: FastAPI):
         if config.MEMORY == "persistent" else None
     )
     app.state.active_session = None
+    # Attached document per browser (client cookie), kept across reconnects.
+    app.state.documents = {}
     yield
 
 
@@ -82,8 +87,10 @@ async def realtime(ws: WebSocket):
     if previous is not None:
         logger.info("New connection replaces the active conversation")
         await previous.close(code=4000, reason="Replaced by a newer connection")
+    client_id = _client_id(ws.cookies)
     session = RealtimeSession(ws, app.state.pipeline, instructions=DEFAULT_INSTRUCTIONS,
-                              memory=app.state.memory, client_id=_client_id(ws.cookies))
+                              memory=app.state.memory, client_id=client_id,
+                              document=app.state.documents.get(client_id))
     app.state.active_session = session
     try:
         await session.run()
@@ -100,10 +107,48 @@ def forget_conversation(request: Request):
     if client_id:
         if app.state.memory is not None:
             app.state.memory.clear(client_id)
+        app.state.documents.pop(client_id, None)
         live: RealtimeSession | None = app.state.active_session
         if live is not None and live.client_id == client_id:
             live.forget()
     return {"cleared": True}
+
+
+@app.post("/api/document")
+async def attach_document(request: Request, name: str = Query(min_length=1, max_length=255)):
+    """Attach a PDF or DOCX (sent as the raw request body) to this browser's
+    conversation. It is converted to Markdown for the agent's read_document
+    tool, and a live conversation announces that it is ready."""
+    client_id = _client_id(request.cookies)
+    if client_id is None:
+        raise HTTPException(status_code=400, detail="Reload the page, then attach the document again.")
+    limit = documents.max_bytes()
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise HTTPException(status_code=413, detail=documents.too_large_message())
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(status_code=413, detail=documents.too_large_message())
+    try:
+        document = await asyncio.to_thread(documents.load_document, name, bytes(data))
+    except documents.DocumentError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    app.state.documents[client_id] = document
+    live: RealtimeSession | None = app.state.active_session
+    announced = live is not None and live.client_id == client_id
+    if announced:
+        live.attach_document(document)
+    logger.info("Attached %s document %r (%d bytes -> %d chars)", document.kind, document.name,
+                document.size_bytes, len(document.markdown))
+    return {**document.summary(), "announced": announced}
+
+
+@app.get("/api/document")
+def current_document(request: Request):
+    document = app.state.documents.get(_client_id(request.cookies))
+    return {"document": document.summary() if document else None}
 
 
 @app.get("/api/config")
@@ -119,6 +164,7 @@ def api_config():
         "rtc": False,
         "iceServers": [],
         "startupGreeting": config.STARTUP_GREETING,
+        "documentMaxMb": config.DOCUMENT_MAX_MB,
         "auth": False,
         "requireLogin": False,
     }

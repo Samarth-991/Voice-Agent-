@@ -74,9 +74,14 @@ class ConversationStore:
         return kept
 
     def _is_startup_prompt(self, item: dict) -> bool:
-        return bool(self._startup_prompt) and any(
-            (part.get("text") or "").strip() == self._startup_prompt
-            for part in item.get("content") or [])
+        return is_startup_prompt(item, self._startup_prompt)
+
+
+def is_startup_prompt(item: dict, prompt: str) -> bool:
+    """Is ``item`` the hidden startup-greeting prompt the browser sends on connect?"""
+    prompt = prompt.strip()
+    return bool(prompt) and item.get("type") == "message" and item.get("role") == "user" and any(
+        (part.get("text") or "").strip() == prompt for part in item.get("content") or [])
 
 
 def _has_text(item: dict) -> bool:

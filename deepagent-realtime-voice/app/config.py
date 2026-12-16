@@ -62,6 +62,11 @@ FETCH_USE_ENV_PROXY = os.environ.get("FETCH_USE_ENV_PROXY", "0").strip() in {"1"
 AGENT_MODE = os.environ.get("AGENT_MODE", "lite" if LLM_PROVIDER == "ollama" else "full").strip().lower()
 AGENT_RECURSION_LIMIT = int(os.environ.get("AGENT_RECURSION_LIMIT", "25"))
 
+# Attached documents (PDF/DOCX, converted to Markdown with MarkItDown).
+DOCUMENT_MAX_MB = float(os.environ.get("DOCUMENT_MAX_MB", "3"))
+# Most text one read_document call hands the agent (a 3 MB file can hold far more).
+DOCUMENT_EXCERPT_CHARS = int(os.environ.get("DOCUMENT_EXCERPT_CHARS", "6000"))
+
 # Conversation memory: "persistent" (per browser, survives reconnects) or "connection".
 MEMORY = os.environ.get("MEMORY", "persistent").strip().lower()
 # On the persistent local disk (cloudfiles' CIFS share is unsafe for SQLite locking).

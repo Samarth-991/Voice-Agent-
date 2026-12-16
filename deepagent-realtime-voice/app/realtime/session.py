@@ -33,6 +33,7 @@ from dataclasses import dataclass
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.documents import Document
 from app.pipeline.base import (SAMPLE_RATE, Pipeline, ToolCall, TurnContext, TurnDetection,
                                VADStream)
 from app.pipeline.text import SentenceBuffer
@@ -46,6 +47,8 @@ _BYTES_PER_MS = SAMPLE_RATE * 2 // 1000
 MAX_INPUT_BUFFER_S = 60
 ITEM_TYPES = {"message", "function_call", "function_call_output"}
 FAILURE_REPLY = "Sorry, I ran into a problem answering that."
+# How long a "document is ready" notice waits for the conversation to go quiet.
+ANNOUNCE_WAIT_S = 30.0
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -71,7 +74,8 @@ class _ActiveResponse:
 
 class RealtimeSession:
     def __init__(self, ws: WebSocket, pipeline: Pipeline, *, instructions: str,
-                 memory: ConversationStore | None = None, client_id: str | None = None) -> None:
+                 memory: ConversationStore | None = None, client_id: str | None = None,
+                 document: Document | None = None) -> None:
         self.ws = ws
         self.pipeline = pipeline
         self.session = ev.default_session(ev.new_id("sess"), instructions)
@@ -91,7 +95,9 @@ class RealtimeSession:
         self._vad: VADStream | None = None
         self._vad_cfg: dict | None = None
         self._speech: tuple[str, float] | None = None  # (item_id, start_ms) while the user talks
+        self._pending_stt = 0  # utterances still being transcribed
         self._active: _ActiveResponse | None = None
+        self.document = document
         self._background: set[asyncio.Task] = set()
         self._send_lock = asyncio.Lock()
         self._closed = False
@@ -143,6 +149,26 @@ class RealtimeSession:
         keep = self._active.item_id if self._active else None
         self.items = [i for i in self.items if i.get("id") == keep]
         self._timelines = {k: v for k, v in self._timelines.items() if k == keep}
+        self.document = None
+
+    def attach_document(self, document: Document) -> None:
+        """Use ``document`` from the next reply on and say it is ready, once the
+        conversation is quiet (never over the user or another reply)."""
+        self.document = document
+        self._spawn(self._announce(document.ready_message))
+
+    def _idle(self) -> bool:
+        return self._active is None and self._speech is None and not self._pending_stt
+
+    async def _announce(self, text: str) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ANNOUNCE_WAIT_S
+        while not self._idle():
+            if self._closed or loop.time() > deadline:
+                return
+            await asyncio.sleep(0.1)
+        if not self._closed:
+            self._start_response(script=text)
 
     async def close(self, code: int = 1000, reason: str = "") -> None:
         self._closed = True
@@ -337,9 +363,16 @@ class RealtimeSession:
                                  previous_item_id=previous_id))
         await self.send(ev.event("conversation.item.added", item=copy.deepcopy(item),
                                  previous_item_id=previous_id))
+        self._pending_stt += 1
         self._spawn(self._transcribe(item, pcm, previous_id))
 
     async def _transcribe(self, item: dict, pcm: bytes, previous_id: str | None) -> None:
+        try:
+            await self._transcribe_and_reply(item, pcm, previous_id)
+        finally:
+            self._pending_stt -= 1
+
+    async def _transcribe_and_reply(self, item: dict, pcm: bytes, previous_id: str | None) -> None:
         transcription = self.session["audio"]["input"].get("transcription") or {}
         try:
             text = await self.pipeline.stt.transcribe(pcm, transcription.get("language") or "auto")
@@ -372,8 +405,9 @@ class RealtimeSession:
 
     # ── Responses ──────────────────────────────────────────────────────────
 
-    def _start_response(self) -> None:
-        """Reserve the response slot and start it (synchronous, so no event can slip in)."""
+    def _start_response(self, script: str | None = None) -> None:
+        """Reserve the response slot and start it (synchronous, so no event can slip in).
+        ``script`` is spoken as is instead of asking the responder."""
         voice = self.session["audio"]["output"].get("voice") or "alloy"
         transcription = self.session["audio"]["input"].get("transcription") or {}
         turn = TurnContext(
@@ -381,10 +415,11 @@ class RealtimeSession:
             voice=voice,
             language=transcription.get("language") or "auto",
             items=copy.deepcopy(self.items),
+            document=self.document,
         )
         active = _ActiveResponse(ev.new_id("resp"), ev.new_id("item"))
         self._active = active
-        active.task = asyncio.create_task(self._run_response(active, voice, turn))
+        active.task = asyncio.create_task(self._run_response(active, voice, turn, script))
 
     async def _cancel_active(self, reason: str) -> None:
         active = self._active
@@ -399,7 +434,8 @@ class RealtimeSession:
         except asyncio.CancelledError:
             pass
 
-    async def _run_response(self, active: _ActiveResponse, voice: str, turn: TurnContext) -> None:
+    async def _run_response(self, active: _ActiveResponse, voice: str, turn: TurnContext,
+                            script: str | None = None) -> None:
         active.started = True
         response_id, item_id = active.id, active.item_id
         item = ev.assistant_item(item_id, status="in_progress", transcript=None)
@@ -481,9 +517,13 @@ class RealtimeSession:
             queue: asyncio.Queue = asyncio.Queue()
             end = object()
 
+            async def scripted():
+                yield script
+
             async def produce() -> None:
                 try:
-                    async for out in self.pipeline.responder.respond(turn):
+                    source = scripted() if script is not None else self.pipeline.responder.respond(turn)
+                    async for out in source:
                         queue.put_nowait(out)
                     queue.put_nowait(end)
                 except Exception as exc:  # re-raised by the consumer below
