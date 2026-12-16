@@ -3,7 +3,7 @@ FastAPI server for the DeepAgent realtime voice demo.
 
 Serves the (reused) browser UI from ``web/`` and an OpenAI Realtime
 GA-compatible WebSocket at ``/v1/realtime`` that runs the pluggable pipeline
-(VAD -> STT -> DeepAgent on Azure OpenAI -> TTS) server-side.
+(VAD -> STT -> LangChain DeepAgent -> TTS) server-side.
 
 Endpoints:
   WS     /v1/realtime                          -> realtime conversation (one at a time)
@@ -26,6 +26,11 @@ from app import config
 from app.pipeline import build_pipeline
 from app.realtime.memory import CLIENT_COOKIE, ConversationStore
 from app.realtime.session import RealtimeSession
+
+import os
+
+os.environ['CUDA_LAUNCH_BLOCKING']="1"
+os.environ['TORCH_USE_CUDA_DSA'] = "1"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # deepagents probes for its optional [video] extra; `av` (from faster-whisper)

@@ -1,0 +1,18 @@
+# Conda environment for DeepAgent Realtime Voice.
+#   bash scripts/setup_env.sh                      (creates or updates it, then fetches the web bundle)
+#   conda env create -f environment.yaml           (same env, by hand)
+#   conda env update -f environment.yaml --prune   (after changing any requirements*.txt)
+# Python packages are pinned in the requirements*.txt files; pip reads them
+# relative to this file.
+name: voice-agent
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11  # deepagents needs >= 3.11; torch 2.5.1 and kokoro need < 3.13
+  - pip
+  - nodejs>=20  # npm for scripts/setup_web.sh
+  - pip:
+      - -r requirements.txt
+      - -r requirements-speech.txt
+      - -r requirements-dev.txt

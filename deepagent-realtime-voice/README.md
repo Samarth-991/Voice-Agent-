@@ -5,17 +5,44 @@ agentic harness: a FastAPI server that speaks the **OpenAI Realtime GA**
 WebSocket protocol, so the browser client works unchanged, and runs the
 pipeline server-side:
 
-`mic → VAD → STT → DeepAgent (Azure OpenAI + web tools + research subagent) → TTS → speaker`
+`mic → VAD → STT → DeepAgent (Ollama or Azure OpenAI + web tools + research subagent) → TTS → speaker`
 
-## Setup (AzureML compute)
+## Setup
+
+The whole environment (Python 3.11, Node.js for the web bundle, and every
+package in `requirements*.txt`) is defined in `environment.yaml`. You need
+conda (Miniconda or Miniforge), plus a local [Ollama](https://ollama.com)
+server for the default LLM.
+
+#### Note 
+Faster Wisper uses Cuda12
+
+```
+pip install nvidia-cublas-cu12
+
+export LD_LIBRARY_PATH=$(python3 -c 'import nvidia.cublas.lib, os; print(os.path.dirname(nvidia.cublas.lib.__file__))'):$LD_LIBRARY_PATH
+```
 
 ```bash
-bash scripts/setup_env.sh   # venv + model caches on /mnt/cache (ephemeral: rerun after compute restart)
+bash scripts/setup_env.sh   # create/update the "voice-agent" conda env from environment.yaml + fetch the web bundle
+ollama pull llama3.1:8b     # default LLM (LLM_PROVIDER=ollama)
 bash scripts/run.sh         # serves http://0.0.0.0:7860
 ```
 
-Forward port **7860** in VS Code (Ports tab) and open <http://localhost:7860>
-(mic access requires localhost or HTTPS). Optional settings go in `.env`.
+The same env by hand:
+
+```bash
+conda env create -f environment.yaml      # first time
+conda env update -f environment.yaml --prune   # after editing requirements*.txt
+conda activate voice-agent
+bash scripts/setup_web.sh
+```
+
+The scripts find the env whether or not it is activated. Open
+<http://localhost:7860> (mic access requires localhost or HTTPS; on a remote
+machine, forward port **7860**). Optional settings go in `.env`; set
+`DRA_CONDA_ENV` there to use a differently named env, or `DRA_PYTHON` to use
+another interpreter.
 
 | Env | Default | What |
 |-----|---------|------|
@@ -23,9 +50,11 @@ Forward port **7860** in VS Code (Ports tab) and open <http://localhost:7860>
 | `STT` | `faster-whisper` | Transcription (`faster-whisper` on the GPU, or `mock`) |
 | `STT_MODEL` | `distil-large-v3` | faster-whisper model (English only; downloads ~1.5 GB on first start) |
 | `STT_LANGUAGE` | `en` | Forced transcription language; empty = use the UI's language choice |
-| `STT_DEVICE` / `STT_COMPUTE_TYPE` | `cuda` / `float16` | Whisper placement |
-| `RESPONDER` | `deepagent` | Reply engine (`deepagent` = Azure OpenAI Deep Agent + web search, or `mock` echo) |
-| `LLM_SERVICE_PATH` | `…/FleetAgent2/llm_service.py` | Shared helper exposing `build_azure_llm()` (managed identity; reads `AZURE_OPENAI_*` env) |
+| `STT_DEVICE` / `STT_COMPUTE_TYPE` | `auto` / `auto` | Whisper placement (GPU + float16 if a GPU is visible, else CPU + int8) |
+| `RESPONDER` | `deepagent` | Reply engine (`deepagent` = Deep Agent + web search, or `mock` echo) |
+| `LLM_PROVIDER` | `ollama` | Deep Agent model: `ollama` (local server) or `azure` (`llm_service.py`) |
+| `OLLAMA_MODEL` / `OLLAMA_BASE_URL` | `llama3.1:8b` / `http://localhost:11434` | Ollama model (must support tool calling) and server |
+| `LLM_SERVICE_PATH` | `./llm_service.py` | `LLM_PROVIDER=azure` only: helper exposing `build_azure_llm()` (reads `AZURE_OPENAI_*` env) |
 | `SEARCH_MAX_RESULTS` / `SEARCH_TIMEOUT_S` | `5` / `10` | DuckDuckGo search tool |
 | `FETCH_TIMEOUT_S` / `FETCH_MAX_CHARS` | `8` / `6000` | `fetch_page` tool |
 | `FETCH_USE_ENV_PROXY` | `0` | Route `fetch_page` through `http(s)_proxy` (the compute's proxy refuses general sites) |
@@ -33,7 +62,7 @@ Forward port **7860** in VS Code (Ports tab) and open <http://localhost:7860>
 | `MEMORY` | `persistent` | `persistent` (per browser, survives reconnects) or `connection` |
 | `MEMORY_DB` / `MEMORY_TTL_H` / `MEMORY_MAX_ITEMS` | `~/.local/share/deepagent-rtv/conversations.sqlite3` / `24` / `60` | Memory store |
 | `TTS` | `kokoro` | Speech engine (`kokoro` = Kokoro-82M on the GPU, or `mock` = soft tones per word) |
-| `TTS_DEVICE` / `TTS_SPEED` | `cuda` / `1.0` | Kokoro placement and speaking rate |
+| `TTS_DEVICE` / `TTS_SPEED` | `auto` / `1.0` | Kokoro placement and speaking rate |
 | `STARTUP_GREETING` | built-in prompt | Hidden prompt for the opening greeting; empty disables it |
 | `REALTIME_URL` | `/v1/realtime` | WebSocket URL handed to the browser |
 
@@ -121,13 +150,15 @@ One conversation at a time: a new connection replaces the active one.
 
 ## Tests
 
+With the env activated (`conda activate voice-agent`):
+
 ```bash
-/mnt/cache/deepagent-rtv/venv/bin/python -m pytest tests -q     # protocol (mock engines)
-ENGINE_TESTS=1 /mnt/cache/deepagent-rtv/venv/bin/python -m pytest tests/test_speech_engines.py tests/test_tts.py -s
-AGENT_TESTS=1 /mnt/cache/deepagent-rtv/venv/bin/python -m pytest tests/test_agent.py tests/test_tools.py -s
+python -m pytest tests -q     # protocol (mock engines)
+ENGINE_TESTS=1 python -m pytest tests/test_speech_engines.py tests/test_tts.py -s
+AGENT_TESTS=1 python -m pytest tests/test_agent.py tests/test_tools.py -s
 # With the server running: drive it with the real browser SDK from Node
 node --experimental-websocket tests/sdk_e2e.mjs \
-  /mnt/cache/deepagent-rtv/web-node/node_modules/@openai/agents-realtime/dist
+  .cache/web-node/node_modules/@openai/agents-realtime/dist
 ```
 
 The SDK silently downgrades any event that fails its zod schema to "generic"

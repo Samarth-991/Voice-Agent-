@@ -9,7 +9,6 @@ import asyncio
 import base64
 import dataclasses
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,12 +20,12 @@ from openai.types.realtime import RealtimeServerEvent
 from pydantic import TypeAdapter
 from starlette.websockets import WebSocketDisconnect
 
+from app import config
 from app.pipeline.base import ToolCall
 from app.pipeline.mock import GREETING_REPLY, MockSTT
 from app.server import app
 
-SDK_DIST = (Path(os.environ.get("DRA_CACHE", "/mnt/cache/deepagent-rtv"))
-            / "web-node/node_modules/@openai/agents-realtime/dist")
+SDK_DIST = config.CACHE_DIR / "web-node/node_modules/@openai/agents-realtime/dist"
 SCHEMA_CHECK = Path(__file__).with_name("sdk_schema_check.mjs")
 SERVER_EVENT = TypeAdapter(RealtimeServerEvent)
 

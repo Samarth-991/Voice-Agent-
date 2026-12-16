@@ -29,17 +29,32 @@ def build_pipeline() -> Pipeline:
         responder = mock.MockResponder()
 
     if _choice("STT", config.STT_ENGINE, ("faster-whisper", "mock")) == "faster-whisper":
+        import ctranslate2
+
         from app.pipeline.stt import FasterWhisperSTT
 
-        stt = FasterWhisperSTT(config.STT_MODEL, device=config.STT_DEVICE,
-                               compute_type=config.STT_COMPUTE_TYPE, language=config.STT_LANGUAGE)
+        device = config.STT_DEVICE
+        if device == "auto":
+            device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+        compute_type = config.STT_COMPUTE_TYPE
+        if compute_type == "auto":
+            compute_type = "float16" if device == "cuda" else "int8"
+        logger.info("STT %s on %s (%s)", config.STT_MODEL, device, compute_type)
+        stt = FasterWhisperSTT(config.STT_MODEL, device=device,
+                               compute_type=compute_type, language=config.STT_LANGUAGE)
     else:
         stt = mock.MockSTT()
 
     if _choice("TTS", config.TTS_ENGINE, ("kokoro", "mock")) == "kokoro":
+        import torch
+
         from app.pipeline.tts import KokoroTTS
 
-        tts = KokoroTTS(device=config.TTS_DEVICE, speed=config.TTS_SPEED)
+        device = config.TTS_DEVICE
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        logger.info("TTS kokoro on %s", device)
+        tts = KokoroTTS(device=device, speed=config.TTS_SPEED)
     else:
         tts = mock.ToneTTS()
 

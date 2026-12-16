@@ -5,6 +5,8 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT_DIR / "web"
+# Same default as scripts/env.sh.
+CACHE_DIR = Path(os.environ.get("DRA_CACHE") or ROOT_DIR / ".cache")
 
 # Path of our own OpenAI Realtime GA-compatible WebSocket endpoint.
 REALTIME_PATH = "/v1/realtime"
@@ -24,22 +26,30 @@ STARTUP_GREETING = os.environ.get("STARTUP_GREETING", DEFAULT_STARTUP_GREETING).
 # Pipeline engine selection (pluggable).
 RESPONDER = os.environ.get("RESPONDER", "deepagent").strip().lower()  # deepagent | mock
 TTS_ENGINE = os.environ.get("TTS", "kokoro").strip().lower()  # kokoro | mock
-TTS_DEVICE = os.environ.get("TTS_DEVICE", "cuda").strip()
+# Devices: "auto" = GPU if one is visible, else CPU.
+TTS_DEVICE = os.environ.get("TTS_DEVICE", "auto").strip()
 TTS_SPEED = float(os.environ.get("TTS_SPEED", "1.0"))
 VAD_ENGINE = os.environ.get("VAD", "silero").strip().lower()  # silero | energy
 STT_ENGINE = os.environ.get("STT", "faster-whisper").strip().lower()  # faster-whisper | mock
 
 STT_MODEL = os.environ.get("STT_MODEL", "distil-large-v3").strip()
-STT_DEVICE = os.environ.get("STT_DEVICE", "cuda").strip()
-STT_COMPUTE_TYPE = os.environ.get("STT_COMPUTE_TYPE", "float16").strip()
+STT_DEVICE = os.environ.get("STT_DEVICE", "auto").strip()
+# "auto" = float16 on GPU, int8 on CPU.
+STT_COMPUTE_TYPE = os.environ.get("STT_COMPUTE_TYPE", "auto").strip()
 # Forced transcription language; distil-large-v3 is English only. Empty = use the UI's choice.
 STT_LANGUAGE = os.environ.get("STT_LANGUAGE", "en").strip()
 
-# DeepAgent: the org's shared Azure OpenAI helper (exposes build_azure_llm()).
-LLM_SERVICE_PATH = os.environ.get(
-    "LLM_SERVICE_PATH",
-    "/home/azureuser/cloudfiles/code/Users/samarth.tandon/workspace/FleetAgent2/llm_service.py",
-).strip()
+# DeepAgent chat model: "ollama" (local server) or "azure" (the org's llm_service.py).
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "ollama").strip().lower()
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.1:8b").strip()
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").strip()
+# Ollama's default context (4096) truncates the agent's system prompt and tool schemas.
+OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "16384"))
+OLLAMA_TEMPERATURE = float(os.environ.get("OLLAMA_TEMPERATURE", "0.3"))
+# Keep the model loaded between turns (Ollama unloads idle models after 5 min).
+OLLAMA_KEEP_ALIVE = os.environ.get("OLLAMA_KEEP_ALIVE", "30m").strip()
+# The org's shared Azure OpenAI helper (exposes build_azure_llm()); LLM_PROVIDER=azure only.
+LLM_SERVICE_PATH = os.environ.get("LLM_SERVICE_PATH", str(ROOT_DIR / "llm_service.py")).strip()
 SEARCH_MAX_RESULTS = int(os.environ.get("SEARCH_MAX_RESULTS", "5"))
 SEARCH_TIMEOUT_S = int(os.environ.get("SEARCH_TIMEOUT_S", "10"))
 FETCH_TIMEOUT_S = float(os.environ.get("FETCH_TIMEOUT_S", "8"))
@@ -47,6 +57,9 @@ FETCH_MAX_CHARS = int(os.environ.get("FETCH_MAX_CHARS", "6000"))
 # The compute's corporate proxy refuses general web sites while direct egress
 # works (llm_service.py blanks the proxy env for the same reason).
 FETCH_USE_ENV_PROXY = os.environ.get("FETCH_USE_ENV_PROXY", "0").strip() in {"1", "true", "yes"}
+# "full" = planning + researcher subagent; "lite" = just the two web tools, which
+# small local models (e.g. llama3.1:8b) call far more reliably.
+AGENT_MODE = os.environ.get("AGENT_MODE", "lite" if LLM_PROVIDER == "ollama" else "full").strip().lower()
 AGENT_RECURSION_LIMIT = int(os.environ.get("AGENT_RECURSION_LIMIT", "25"))
 
 # Conversation memory: "persistent" (per browser, survives reconnects) or "connection".

@@ -30,7 +30,7 @@ JFK_PHRASE = "ask not what your country can do for you"
 
 
 def jfk_pcm24k() -> bytes:
-    path = Path(os.environ.get("DRA_CACHE", "/mnt/cache/deepagent-rtv")) / "test-audio/jfk.wav"
+    path = config.CACHE_DIR / "test-audio/jfk.wav"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         urllib.request.urlretrieve(JFK_URL, path)

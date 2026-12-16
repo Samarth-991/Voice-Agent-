@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
-# (Re)build the Python venv and fetch the web bundle. Safe to rerun; needed
-# after every compute restart because /mnt is wiped.
+# Create the conda env from environment.yaml (or update it to match the file),
+# then fetch the web bundle. Safe to rerun.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=env.sh
-source "$ROOT/scripts/env.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
 
-mkdir -p "$DRA_CACHE" "$TMPDIR" "$(dirname "$DRA_VENV")"
-
-if [ ! -x "$DRA_VENV/bin/python" ]; then
-  echo "Creating venv at $DRA_VENV (base: $("$DRA_BASE_PYTHON" --version))"
-  "$DRA_BASE_PYTHON" -m venv "$DRA_VENV"
+CONDA="$(_dra_conda_exe)"
+if [ -z "$CONDA" ]; then
+  echo "error: conda not found; install Miniconda or Miniforge first" >&2
+  exit 1
 fi
 
-"$DRA_VENV/bin/python" -m pip install --upgrade pip wheel
-"$DRA_VENV/bin/python" -m pip install -r "$ROOT/requirements.txt"
-for extra in "$ROOT"/requirements-*.txt; do
-  [ -f "$extra" ] || continue
-  echo "Installing $(basename "$extra")"
-  "$DRA_VENV/bin/python" -m pip install -r "$extra"
-done
+if [ -n "$(_dra_conda_prefix "$DRA_CONDA_ENV")" ]; then
+  echo "Updating conda env '$DRA_CONDA_ENV' from $DRA_ENV_FILE"
+  "$CONDA" env update -n "$DRA_CONDA_ENV" -f "$DRA_ENV_FILE" --prune
+else
+  echo "Creating conda env '$DRA_CONDA_ENV' from $DRA_ENV_FILE"
+  "$CONDA" env create -n "$DRA_CONDA_ENV" -f "$DRA_ENV_FILE"
+fi
 
-if [ ! -f "$ROOT/web/vendor/openai-realtime-agents.umd.js" ]; then
-  bash "$ROOT/scripts/setup_web.sh"
+# Pick up the env's python and npm.
+unset DRA_PYTHON
+# shellcheck source=env.sh
+source "$DRA_ROOT/scripts/env.sh"
+
+if [ ! -f "$DRA_ROOT/web/vendor/openai-realtime-agents.umd.js" ]; then
+  bash "$DRA_ROOT/scripts/setup_web.sh"
 fi
 
 echo "Done. Start with: bash scripts/run.sh"

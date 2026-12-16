@@ -1,8 +1,8 @@
-"""DeepAgent responder: a LangChain Deep Agent on Azure OpenAI.
+"""DeepAgent responder: a LangChain Deep Agent on Ollama or Azure OpenAI.
 
-Tools: ``web_search`` (DuckDuckGo) and ``fetch_page`` for quick lookups,
-``write_todos`` for planning multi-step requests, and a ``researcher``
-subagent (via the ``task`` tool) for in-depth research. A harness profile
+Tools: ``web_search`` (DuckDuckGo) and ``fetch_page`` for quick lookups; in
+``AGENT_MODE=full`` also ``write_todos`` for planning multi-step requests and
+a ``researcher`` subagent (via the ``task`` tool) for in-depth research. A harness profile
 hides the virtual-filesystem tools and the general-purpose subagent, which a
 voice conversation doesn't need.
 
@@ -37,9 +37,22 @@ VOICE_PROMPT = """You are a helpful voice assistant. Everything you write is spo
 - Answer in one to three short, natural, conversational sentences unless the user asks for detail.
 - Write plain spoken sentences only: no markdown, lists, headings, emojis, code, or URLs.
 - For current events, news, weather, prices, sports, or facts you are unsure about, use web_search; if the snippets don't contain the actual answer, read the most promising result with fetch_page. Don't search for small talk or things you already know.
-- If answering needs more than two searches or pages (comparisons, multi-part questions, in-depth topics), delegate to the researcher subagent with the task tool instead of searching yourself, then summarize its findings briefly.
-- When you use web results, give the answer directly; mention the source only if it matters.
+{research_rule}- When you use web results, give the answer directly; mention the source only if it matters.
 - Today's date is {today}."""
+
+RESEARCH_RULE = (
+    "- If answering needs more than two searches or pages (comparisons, multi-part questions, "
+    "in-depth topics), delegate to the researcher subagent with the task tool instead of "
+    "searching yourself, then summarize its findings briefly.\n"
+)
+# Small models over-use tools and sometimes write a call out as text instead of making it.
+LITE_RULES = (
+    "- Greetings, small talk, opinions, and general knowledge never need a tool: just answer.\n"
+    "- Use at most two tool calls per answer. If a search finds nothing useful, say so briefly "
+    "instead of searching again.\n"
+    "- Call tools only through the tool-calling interface; never write a tool call, JSON, or a "
+    "function name in your reply.\n"
+)
 
 PLANNING_PROMPT = (
     "You have a write_todos tool for planning. Use it only for genuinely multi-step requests "
@@ -131,14 +144,16 @@ class DeepAgentResponder:
         today = date.today().isoformat()
         key = f"{today}\n{instructions}"
         if key != self._agent_key:
-            prompt = VOICE_PROMPT.format(today=today)
+            lite = config.AGENT_MODE == "lite"
+            prompt = VOICE_PROMPT.format(
+                today=today, research_rule=LITE_RULES if lite else RESEARCH_RULE)
             if instructions:
                 prompt += f"\n\n{instructions}"
             self._agent = create_deep_agent(
                 model=self._llm, tools=self._tools, system_prompt=prompt,
-                subagents=[{**RESEARCHER, "tools": self._tools}],
+                subagents=[] if lite else [{**RESEARCHER, "tools": self._tools}],
                 # deepagents 0.7 no longer adds planning by default.
-                middleware=[TodoListMiddleware(system_prompt=PLANNING_PROMPT)],
+                middleware=[] if lite else [TodoListMiddleware(system_prompt=PLANNING_PROMPT)],
             )
             self._agent_key = key
         return self._agent
