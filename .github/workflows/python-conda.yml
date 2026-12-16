@@ -1,0 +1,37 @@
+name: Python Package using Conda
+
+on: [push, pull_request]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Login shell so the conda env is activated in every step.
+        shell: bash -el {0}
+        working-directory: deepagent-realtime-voice
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up conda env (voice-agent) from environment.yaml
+      uses: conda-incubator/setup-miniconda@v3
+      with:
+        miniforge-version: latest
+        environment-file: deepagent-realtime-voice/environment.yaml
+        activate-environment: voice-agent
+        auto-activate-base: false
+
+    - name: Install the web bundle (SDK schemas for the protocol tests)
+      run: bash scripts/setup_web.sh
+
+    - name: Lint with flake8
+      run: |
+        pip install flake8
+        # stop the build if there are Python syntax errors or undefined names
+        flake8 app tests --count --select=E9,F63,F7,F82 --show-source --statistics
+        # exit-zero treats all errors as warnings
+        flake8 app tests --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+
+    - name: Test with pytest
+      run: pytest -q
